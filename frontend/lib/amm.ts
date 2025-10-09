@@ -14,7 +14,7 @@ import {
 
 // REPLACE THESE WITH YOUR OWN
 const AMM_CONTRACT_ADDRESS = 'ST164QV81BRK296G6RTV6G1ZH208FQ36QHEPJ3K61'
-const AMM_CONTRACT_NAME = 'amm'
+const AMM_CONTRACT_NAME = 'amm-v2'
 const AMM_CONTRACT_PRINCIPAL = `${AMM_CONTRACT_ADDRESS}.${AMM_CONTRACT_NAME}`
 
 type ContractEvent = {
@@ -244,4 +244,105 @@ export async function getUserLiquidity(pool: Pool, user: string) {
   if (userLiquidityResult.type !== 'ok') return 0
   if (userLiquidityResult.value.type !== 'uint') return 0
   return parseInt(userLiquidityResult.value.value.toString())
+}
+
+// ==========================
+// Multi-hop helpers (A -> B -> C)
+// ==========================
+
+export type TwoHopRoute = {
+  mid: string
+  feeAB: number
+  feeBC: number
+}
+
+// Find a simple two-hop route via any intermediate token present in pools
+export function findTwoHopRoute(
+  pools: Pool[],
+  fromToken: string,
+  toToken: string
+): TwoHopRoute | null {
+  const mids = new Set<string>()
+  for (const p of pools) {
+    if (p['token-0'] === fromToken) mids.add(p['token-1'])
+    if (p['token-1'] === fromToken) mids.add(p['token-0'])
+  }
+  for (const mid of mids) {
+    const ab = pools.find(
+      (p) =>
+        (p['token-0'] === fromToken && p['token-1'] === mid) ||
+        (p['token-1'] === fromToken && p['token-0'] === mid)
+    )
+    const bc = pools.find(
+      (p) =>
+        (p['token-0'] === mid && p['token-1'] === toToken) ||
+        (p['token-1'] === mid && p['token-0'] === toToken)
+    )
+    if (ab && bc) {
+      return { mid, feeAB: ab.fee, feeBC: bc.fee }
+    }
+  }
+  return null
+}
+
+export async function getMultiHopQuote(
+  tokenA: string,
+  tokenB: string,
+  tokenC: string,
+  feeAB: number,
+  feeBC: number,
+  amountIn: number
+): Promise<number> {
+  const result = await fetchCallReadOnlyFunction({
+    contractAddress: AMM_CONTRACT_ADDRESS,
+    contractName: AMM_CONTRACT_NAME,
+    functionName: 'get-multi-hop-quote',
+    functionArgs: [
+      principalCV(tokenA),
+      principalCV(tokenB),
+      principalCV(tokenC),
+      uintCV(feeAB),
+      uintCV(feeBC),
+      uintCV(amountIn)
+    ],
+    senderAddress: AMM_CONTRACT_ADDRESS,
+    network: STACKS_TESTNET
+  })
+  if (result.type !== 'ok') return 0
+  if (result.value.type !== 'tuple') return 0
+  // Narrow the tuple structure expected from get-multi-hop-quote
+  const tuple = result.value.value as {
+    ['amount-out']: UIntCV
+    ['hop1-out']: UIntCV
+    ['pool-ab']: ReturnType<typeof bufferCV>
+    ['pool-bc']: ReturnType<typeof bufferCV>
+  }
+  const amountOutCV = tuple['amount-out']
+  if (!amountOutCV || amountOutCV.type !== 'uint') return 0
+  return parseInt(amountOutCV.value.toString())
+}
+
+export function buildMultiHopSwap(
+  tokenA: string,
+  tokenB: string,
+  tokenC: string,
+  feeAB: number,
+  feeBC: number,
+  amountIn: number,
+  minAmountOut: number
+) {
+  return {
+    contractAddress: AMM_CONTRACT_ADDRESS,
+    contractName: AMM_CONTRACT_NAME,
+    functionName: 'multi-hop-swap',
+    functionArgs: [
+      principalCV(tokenA),
+      principalCV(tokenB),
+      principalCV(tokenC),
+      uintCV(feeAB),
+      uintCV(feeBC),
+      uintCV(amountIn),
+      uintCV(minAmountOut)
+    ]
+  }
 }

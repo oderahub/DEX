@@ -1,4 +1,4 @@
-import { addLiquidity, createPool, Pool, removeLiquidity, swap } from '@/lib/amm'
+import { addLiquidity, buildMultiHopSwap, createPool, Pool, removeLiquidity, swap } from '@/lib/amm'
 import { connect, disconnect, isConnected, getLocalStorage, request } from '@stacks/connect'
 import { useEffect, useState } from 'react'
 
@@ -114,6 +114,42 @@ export function useStacks() {
     }
   }
 
+  async function handleMultiHopSwap(
+    tokenA: string,
+    tokenB: string,
+    tokenC: string,
+    feeAB: number,
+    feeBC: number,
+    amountIn: number,
+    minAmountOut: number
+  ) {
+    try {
+      if (!userData) throw new Error('User not connected')
+      const options = buildMultiHopSwap(
+        tokenA,
+        tokenB,
+        tokenC,
+        feeAB,
+        feeBC,
+        amountIn,
+        minAmountOut
+      )
+      const response = await request('stx_callContract', {
+        contract: `${options.contractAddress}.${options.contractName}`,
+        functionName: options.functionName,
+        functionArgs: options.functionArgs,
+        postConditionMode: 'allow'
+      })
+      window.alert('Sent multi-hop swap transaction')
+      console.log(response)
+    } catch (_err) {
+      const err = _err as Error
+      console.log(err)
+      window.alert(err.message)
+      return
+    }
+  }
+
   useEffect(() => {
     // Check if user is already connected
     if (isConnected()) {
@@ -128,6 +164,7 @@ export function useStacks() {
     handleSwap,
     handleAddLiquidity,
     handleRemoveLiquidity,
+    handleMultiHopSwap,
     connectWallet,
     disconnectWallet
   }
