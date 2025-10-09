@@ -404,3 +404,120 @@
         (ok pool-data)
     )
 )
+
+;; =============================
+;; Multi-hop quote and swap (A -> B -> C)
+;; =============================
+
+;; Helper: get pool-id and data for an unordered pair (token-x, token-y)
+;; Returns a tuple with: { id: (buff 20), data: { ... }, zero-for-one: bool, token-0-p: principal, token-1-p: principal }
+(define-private (get-pair (token-x <ft-trait>) (token-y <ft-trait>) (fee uint))
+    (let (
+            (px (contract-of token-x))
+            (py (contract-of token-y))
+            (bx (unwrap-panic (to-consensus-buff? px)))
+            (by (unwrap-panic (to-consensus-buff? py)))
+            (ordered (<= bx by))
+            (pool-id (get-pool-id {
+                token-0: (if ordered token-x token-y),
+                token-1: (if ordered token-y token-x),
+                fee: fee
+            }))
+            (pool-data (unwrap! (map-get? pools pool-id) (err u0)))
+            (token-0-p (get token-0 pool-data))
+            (zero-for-one (is-eq token-0-p px))
+        )
+        (ok {
+            id: pool-id,
+            data: pool-data,
+            zero-for-one: zero-for-one,
+            token-0-p: token-0-p,
+            token-1-p: (get token-1 pool-data)
+        })
+    )
+)
+
+;; Helper: compute one-hop swap outcome using same math as `swap`
+(define-private (compute-hop (balance-0 uint) (balance-1 uint) (input-amount uint) (zero-for-one bool) (fee uint))
+    (let (
+            (k (* balance-0 balance-1))
+            (input-balance (if zero-for-one balance-0 balance-1))
+            (output-balance (if zero-for-one balance-1 balance-0))
+            (output-amount (- output-balance (/ k (+ input-balance input-amount))))
+            (fees (/ (* output-amount fee) FEES_DENOM))
+            (output-amount-sub-fees (- output-amount fees))
+            (balance-0-post (if zero-for-one (+ balance-0 input-amount) (- balance-0 output-amount-sub-fees)))
+            (balance-1-post (if zero-for-one (- balance-1 output-amount-sub-fees) (+ balance-1 input-amount)))
+        )
+        (asserts! (> input-amount u0) ERR_INSUFFICIENT_INPUT_AMOUNT)
+        (asserts! (> output-amount-sub-fees u0) ERR_INSUFFICIENT_LIQUIDITY_FOR_SWAP)
+        (asserts! (< output-amount-sub-fees output-balance) ERR_INSUFFICIENT_LIQUIDITY_FOR_SWAP)
+        (ok {
+            output: output-amount-sub-fees,
+            balance-0-post: balance-0-post,
+            balance-1-post: balance-1-post
+        })
+    )
+)
+
+;; Read-only: quote two-hop route A -> B -> C
+(define-read-only (get-multi-hop-quote (token-a <ft-trait>) (token-b <ft-trait>) (token-c <ft-trait>) (fee-ab uint) (fee-bc uint) (amount-in uint))
+    (let (
+            (pair-ab (unwrap-panic (get-pair token-a token-b fee-ab)))
+            (pair-bc (unwrap-panic (get-pair token-b token-c fee-bc)))
+            (ab (unwrap-panic (compute-hop (get balance-0 (get data pair-ab)) (get balance-1 (get data pair-ab)) amount-in (get zero-for-one pair-ab) fee-ab)))
+            (mid-amount (get output ab))
+            (bc (unwrap-panic (compute-hop (get balance-0 (get data pair-bc)) (get balance-1 (get data pair-bc)) mid-amount (get zero-for-one pair-bc) fee-bc)))
+        )
+        (ok {
+            amount-out: (get output bc),
+            hop1-out: mid-amount,
+            pool-ab: (get id pair-ab),
+            pool-bc: (get id pair-bc)
+        })
+    )
+)
+
+;; Public: perform A -> B -> C in a single tx
+(define-public (multi-hop-swap (token-a <ft-trait>) (token-b <ft-trait>) (token-c <ft-trait>) (fee-ab uint) (fee-bc uint) (amount-in uint) (min-amount-out uint))
+    (let (
+            (sender tx-sender)
+            (pair-ab (unwrap! (get-pair token-a token-b fee-ab) (err u0)))
+            (pair-bc (unwrap! (get-pair token-b token-c fee-bc) (err u0)))
+
+            (ab-hop (unwrap! (compute-hop (get balance-0 (get data pair-ab)) (get balance-1 (get data pair-ab)) amount-in (get zero-for-one pair-ab) fee-ab) (err u0)))
+            (mid-amount (get output ab-hop))
+            (bc-hop (unwrap! (compute-hop (get balance-0 (get data pair-bc)) (get balance-1 (get data pair-bc)) mid-amount (get zero-for-one pair-bc) fee-bc) (err u0)))
+            (final-out (get output bc-hop))
+        )
+        ;; slippage guard
+        (asserts! (>= final-out min-amount-out) ERR_INSUFFICIENT_LIQUIDITY_FOR_SWAP)
+
+        ;; Transfer input token A from user to contract
+        (try! (contract-call? token-a transfer amount-in sender THIS_CONTRACT none))
+
+        ;; Update pool AB balances (no external transfer of B)
+        (map-set pools (get id pair-ab) (merge (get data pair-ab) {
+            balance-0: (get balance-0-post ab-hop),
+            balance-1: (get balance-1-post ab-hop)
+        }))
+
+        ;; Update pool BC balances (consume B, produce C)
+        (map-set pools (get id pair-bc) (merge (get data pair-bc) {
+            balance-0: (get balance-0-post bc-hop),
+            balance-1: (get balance-1-post bc-hop)
+        }))
+
+        ;; Send final output C to user
+        (try! (as-contract (contract-call? token-c transfer final-out THIS_CONTRACT sender none)))
+
+        (print {
+            action: "multi-hop-swap",
+            path: (list (get token-0-p pair-ab) (get token-1-p pair-ab) (get token-1-p pair-bc)),
+            input: amount-in,
+            mid: mid-amount,
+            output: final-out
+        })
+        (ok true)
+    )
+)

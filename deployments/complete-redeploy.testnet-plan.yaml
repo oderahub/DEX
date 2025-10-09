@@ -1,0 +1,53 @@
+---
+id: 0
+name: 'Complete redeployment with all 3 mock tokens'
+network: testnet
+stacks-node: 'https://api.testnet.hiro.so'
+bitcoin-node: 'http://blockstack:blockstacksystem@bitcoind.testnet.stacks.co:18332'
+plan:
+  batches:
+    - id: 0
+      transactions:
+        - requirement-publish:
+            contract-id: SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard
+            remap-sender: ST164QV81BRK296G6RTV6G1ZH208FQ36QHEPJ3K61
+            remap-principals:
+              SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE: ST164QV81BRK296G6RTV6G1ZH208FQ36QHEPJ3K61
+            cost: 8400
+            path: "./.cache/requirements/SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard.clar"
+            clarity-version: 1
+      epoch: "2.0"
+    - id: 1
+      transactions:
+        - contract-publish:
+            contract-name: mock-token-v2
+            expected-sender: ST164QV81BRK296G6RTV6G1ZH208FQ36QHEPJ3K61
+            cost: 12000
+            path: contracts/mock-token.clar
+            anchor-block-only: true
+            clarity-version: 3
+        - contract-publish:
+            contract-name: mock-token-2-v2
+            expected-sender: ST164QV81BRK296G6RTV6G1ZH208FQ36QHEPJ3K61
+            cost: 12000
+            path: contracts/mock-token.clar
+            anchor-block-only: true
+            clarity-version: 3
+        - contract-publish:
+            contract-name: mock-token-3-v2
+            expected-sender: ST164QV81BRK296G6RTV6G1ZH208FQ36QHEPJ3K61
+            cost: 12000
+            path: contracts/mock-token.clar
+            anchor-block-only: true
+            clarity-version: 3
+      epoch: "3.2"
+    - id: 2
+      transactions:
+        - contract-publish:
+            contract-name: amm-v2
+            expected-sender: ST164QV81BRK296G6RTV6G1ZH208FQ36QHEPJ3K61
+            cost: 250000
+            path: contracts/amm.clar
+            anchor-block-only: true
+            clarity-version: 3
+      epoch: "3.2"
